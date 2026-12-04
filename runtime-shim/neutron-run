@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""
+neutron-run: Universal Runtime Compatibility & Translation Engine Launcher
+Inspired by Valve's Proton — runs unmodified Win32 (.exe) or legacy Linux
+binaries inside a translated, isolated runtime.
+
+Modes:
+  1. Zero-Config Universal Mode:  ./neutron-run <binary>
+     - Auto-loads profiles/<binary_stem>.json if present, OR applies Universal
+       Default Shield (isolates all binds, virtualizes /opt|/srv|/data|/var/log,
+       blocks outbound connects & shells).
+  2. Auto-Profiler Mode:          ./neutron-run --learn <binary>
+     - Observes ports, outbound IPs, and hardcoded legacy paths during normal
+       operation and automatically generates profiles/<binary_stem>.json.
+  3. Explicit Profile Mode:       ./neutron-run --profile <name> <binary>
+  4. Unshielded Baseline Mode:    ./neutron-run --unshielded <binary>
+"""
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SHIM_DIR = Path(__file__).resolve().parent
+PROFILES_DIR = SHIM_DIR / "profiles"
+SHIM_SO = SHIM_DIR / "libneutron_shim.so"
+
+DEFAULT_DENY_PATHS = ["/etc/shadow", "/etc/passwd", "/etc/hostname", "/root/.ssh"]
+DEFAULT_BLOCKED_EXECS = [
+    "sh", "bash", "dash", "zsh", "ash",
+    "cmd.exe", "powershell.exe", "wscript.exe",
+    "nc", "ncat", "netcat", "curl", "wget",
+    "cat", "id", "whoami", "python", "python3", "perl", "ruby",
+]
+
+
+def binary_stem(bin_path: Path) -> str:
+    name = bin_path.name
+    if name.lower().endswith(".exe"):
+        name = name[:-4]
+    return name
+
+
+def list_profiles() -> None:
+    print("Available NeutronCore Device Shield Profiles:")
+    for p in sorted(PROFILES_DIR.glob("*.json")):
+        data = json.loads(p.read_text(encoding="utf-8"))
+        print(f"  - {data.get('profile_id', p.stem):18s} | {data.get('sector', ''):18s} | {data.get('display_name', '')}")
+        print(f"    file: {p}")
+
+
+def build_universal_profile(bin_path: Path) -> dict:
+    stem = binary_stem(bin_path)
+    return {
+        "profile_id": f"universal_{stem}",
+        "display_name": f"Auto-Shielded ({bin_path.name})",
+        "sector": "Universal Auto-Compatibility",
+        "target_os": "Win32" if bin_path.suffix.lower() == ".exe" else "Legacy Linux",
+        "compliance": ["NIS2 (RO Law 124/2025)"],
+        "runtime": {
+            "loopback_ports": ["*"],
+            "ip_translate": {},
+            "block_outbound": True,
+            "allowed_ips": ["127.0.0.1"],
+            "auto_vfs": True,
+            "vfs_maps": {},
+            "deny_paths": DEFAULT_DENY_PATHS,
+            "blocked_execs": DEFAULT_BLOCKED_EXECS,
+        },
+    }
+
+
+def resolve_profile(profile_arg: str | None, bin_path: Path) -> tuple[dict, str]:
+    if profile_arg:
+        p = Path(profile_arg)
+        if not p.exists():
+            candidate = PROFILES_DIR / f"{profile_arg}.json"
+            if candidate.exists():
+                p = candidate
+            else:
+                raise FileNotFoundError(f"Profile not found: {profile_arg}")
+        return json.loads(p.read_text(encoding="utf-8")), f"explicit ({p.name})"
+
+    auto_candidate = PROFILES_DIR / f"{binary_stem(bin_path)}.json"
+    if auto_candidate.exists():
+        return json.loads(auto_candidate.read_text(encoding="utf-8")), f"auto-discovered ({auto_candidate.name})"
+
+    return build_universal_profile(bin_path), "universal zero-config default"
+
+
+def generate_profile_from_learn_log(log_path: Path, bin_path: Path, profile_id: str) -> Path:
+    ports: set[int] = set()
+    ip_translate: dict[str, str] = {}
+    allowed_ips: set[str] = {"127.0.0.1"}
+    vfs_maps: dict[str, str] = {}
+
+    if log_path.exists():
+        for raw in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            raw = raw.strip()
+            if not raw.startswith("{"):
+                continue
+            try:
+                ev = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            etype = ev.get("event", "")
+            details = ev.get("details", "")
+            if etype == "LEARN_BIND" and ":" in details:
+                ip, port_str = details.rsplit(":", 1)
+                if port_str.isdigit():
+                    ports.add(int(port_str))
+                if ip not in ("0.0.0.0", "127.0.0.1"):
+                    ip_translate[ip] = "127.0.0.1"
+            elif etype == "LEARN_CONNECT" and details:
+                if not details.startswith("127."):
+                    allowed_ips.add(details)
+            elif etype == "LEARN_VFS" and details:
+                vfs_maps[details] = f"/tmp/neutron_vfs/{profile_id}"
+
+    profile_doc = {
+        "profile_id": profile_id,
+        "display_name": f"Auto-Profiled Legacy Binary ({bin_path.name})",
+        "sector": "Auto-Discovered Legacy Asset",
+        "target_os": "Win32" if bin_path.suffix.lower() == ".exe" else "Legacy Linux",
+        "compliance": ["NIS2 (RO Law 124/2025)"],
+        "runtime": {
+            "binary_type": "win32" if bin_path.suffix.lower() == ".exe" else "linux",
+            "loopback_ports": sorted(ports) if ports else ["*"],
+            "ip_translate": ip_translate,
+            "block_outbound": True,
+            "allowed_ips": sorted(allowed_ips),
+            "auto_vfs": True,
+            "vfs_maps": vfs_maps,
+            "deny_paths": DEFAULT_DENY_PATHS,
+            "blocked_execs": DEFAULT_BLOCKED_EXECS,
+        },
+    }
+
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = PROFILES_DIR / f"{profile_id}.json"
+    out_path.write_text(json.dumps(profile_doc, indent=2) + "\n", encoding="utf-8")
+    return out_path
+
+
+def run_learn_mode(cmd: list[str], bin_path: Path, env: dict[str, str],
+                   profile_id: str, learn_seconds: int) -> int:
+    fd, tmp_log = tempfile.mkstemp(prefix="neutron_learn_", suffix=".jsonl")
+    os.close(fd)
+    learn_log = Path(tmp_log)
+
+    env["LD_PRELOAD"] = str(SHIM_SO)
+    env["NEUTRON_SHIM_ACTIVE"] = "1"
+    env["NEUTRON_LEARN_MODE"] = "1"
+    env["NEUTRON_LEARN_LOG"] = str(learn_log)
+    env["NEUTRON_PROFILE_NAME"] = profile_id
+    env["NEUTRON_AUTO_VFS_ROOT"] = f"/tmp/neutron_vfs/{profile_id}"
+
+    print("=" * 72)
+    print(f"[neutron-run] AUTO-PROFILER (--learn) started for: {bin_path.name}")
+    print("[neutron-run] Observing ports, outbound connections, and legacy paths...")
+    if learn_seconds > 0:
+        print(f"[neutron-run] Will auto-finish after {learn_seconds}s (or press Ctrl+C earlier).")
+    else:
+        print("[neutron-run] Use the app normally, then press Ctrl+C to generate profile.")
+    print("=" * 72)
+
+    proc = subprocess.Popen(cmd, cwd=str(bin_path.parent), env=env, start_new_session=True)
+    try:
+        proc.wait(timeout=learn_seconds if learn_seconds > 0 else None)
+    except (KeyboardInterrupt, subprocess.TimeoutExpired):
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        if cmd[0] == "wine" and shutil.which("wineserver"):
+            subprocess.run(["wineserver", "-k"], env=env, capture_output=True)
+            subprocess.run(["wineserver", "-w"], env=env, capture_output=True)
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+
+    out_path = generate_profile_from_learn_log(learn_log, bin_path, profile_id)
+    learn_log.unlink(missing_ok=True)
+
+    generated = json.loads(out_path.read_text(encoding="utf-8"))
+    rt = generated["runtime"]
+    print("\n" + "=" * 72)
+    print(f"[neutron-run] GENERATED PROFILE: {out_path}")
+    print(f"  - Discovered loopback_ports : {rt['loopback_ports']}")
+    print(f"  - Discovered vfs_maps       : {rt['vfs_maps']}")
+    print(f"  - Discovered allowed_ips    : {rt['allowed_ips']}")
+    print(f"[neutron-run] Next run will apply it automatically: ./runtime-shim/neutron-run {bin_path}")
+    print("=" * 72)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="NeutronCore Translation Engine Launcher (Proton for Legacy Security)"
+    )
+    parser.add_argument("--profile", "-p", help="Explicit profile path or ID (optional: auto-discovers or uses universal shield)")
+    parser.add_argument("--list-profiles", action="store_true", help="List available Device Shield Profiles")
+    parser.add_argument("--learn", action="store_true", help="Auto-Profiler mode: observe binary and generate a profile JSON")
+    parser.add_argument("--learn-seconds", type=int, default=0, help="Optional timeout in seconds for --learn mode")
+    parser.add_argument("--unshielded", action="store_true", help="Run binary WITHOUT translation/shim (for Shield OFF demo)")
+    parser.add_argument("--bind-all", action="store_true", help="Skip loopback rewrite (for isolated Docker internal networks)")
+    parser.add_argument("--log-file", default="", help="Optional JSONL telemetry log path for shim events")
+    parser.add_argument("binary", nargs="?", help="Path to unmodified legacy .exe or Linux binary")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="Arguments passed to the target binary")
+    ns = parser.parse_args()
+
+    if ns.list_profiles:
+        list_profiles()
+        return 0
+
+    if not ns.binary:
+        parser.print_help()
+        return 1
+
+    bin_path = Path(ns.binary).resolve()
+    if not bin_path.exists():
+        print(f"[neutron-run] Target binary not found: {bin_path}", file=sys.stderr)
+        return 1
+
+    is_win32 = bin_path.suffix.lower() == ".exe" or bin_path.name.endswith(".exe")
+    if is_win32:
+        if not shutil.which("wine"):
+            print("[neutron-run] 'wine' not found on PATH.", file=sys.stderr)
+            return 1
+        cmd = ["wine", str(bin_path), *ns.args]
+    else:
+        cmd = [str(bin_path), *ns.args]
+
+    env = os.environ.copy()
+    env.setdefault("WINEDEBUG", "-all")
+
+    if ns.unshielded:
+        print(f"[neutron-run] Launching UNSHIELDED (no translation/shim): {bin_path.name}")
+        return subprocess.call(cmd, cwd=str(bin_path.parent), env=env)
+
+    if not SHIM_SO.exists():
+        print(f"[neutron-run] Missing {SHIM_SO}. Run: make -C {SHIM_DIR}", file=sys.stderr)
+        return 1
+
+    if ns.learn:
+        pid = ns.profile or binary_stem(bin_path)
+        return run_learn_mode(cmd, bin_path, env, pid, ns.learn_seconds)
+
+    profile, source_label = resolve_profile(ns.profile, bin_path)
+    rt = profile.get("runtime", {})
+    profile_id = str(profile.get("profile_id", "universal"))
+
+    env["LD_PRELOAD"] = str(SHIM_SO)
+    env["NEUTRON_SHIM_ACTIVE"] = "1"
+    env["NEUTRON_PROFILE_NAME"] = profile_id
+    env["NEUTRON_LOOPBACK_PORTS"] = "" if ns.bind_all else ",".join(str(x) for x in rt.get("loopback_ports", []))
+    env["NEUTRON_IP_TRANSLATE"] = ",".join(f"{k}={v}" for k, v in rt.get("ip_translate", {}).items())
+    env["NEUTRON_BLOCK_OUTBOUND"] = "1" if rt.get("block_outbound", True) else "0"
+    env["NEUTRON_ALLOWED_IPS"] = ",".join(rt.get("allowed_ips", ["127.0.0.1"]))
+    env["NEUTRON_AUTO_VFS"] = "1" if rt.get("auto_vfs", True) else "0"
+    env["NEUTRON_AUTO_VFS_ROOT"] = f"/tmp/neutron_vfs/{profile_id}"
+
+    vfs_maps = rt.get("vfs_maps", {})
+    for sandbox_dir in vfs_maps.values():
+        Path(sandbox_dir).mkdir(parents=True, exist_ok=True)
+    env["NEUTRON_VFS_MAPS"] = ",".join(f"{k}={v}" for k, v in vfs_maps.items())
+    env["NEUTRON_DENY_PATHS"] = ",".join(rt.get("deny_paths", DEFAULT_DENY_PATHS))
+    env["NEUTRON_BLOCKED_EXECS"] = ",".join(rt.get("blocked_execs", DEFAULT_BLOCKED_EXECS))
+    if ns.log_file:
+        env["NEUTRON_SHIM_LOG"] = ns.log_file
+
+    print("=" * 72)
+    print(f"[neutron-run] Profile : {profile.get('display_name')} [{source_label}]")
+    print(f"[neutron-run] Sector  : {profile.get('sector')} | Target OS: {profile.get('target_os')}")
+    print(f"[neutron-run] Binary  : {bin_path.name} (0 bytes modified)")
+    print(f"[neutron-run] Rules   : loopback_ports={env['NEUTRON_LOOPBACK_PORTS']} | "
+          f"auto_vfs={env['NEUTRON_AUTO_VFS']} | outbound_block={env['NEUTRON_BLOCK_OUTBOUND']}")
+    print("=" * 72)
+
+    return subprocess.call(cmd, cwd=str(bin_path.parent), env=env)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

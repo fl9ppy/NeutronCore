@@ -1,0 +1,42 @@
+{
+  "profile_id": "med_telemetry",
+  "display_name": "Spital Judetean - CT MedTelemetry Console v1.2",
+  "sector": "Healthcare / IoMT",
+  "target_os": "Win32 (Windows XP Embedded)",
+  "compliance": ["NIS2 (RO Law 124/2025)", "EU MDR"],
+  "runtime": {
+    "binary_type": "win32",
+    "loopback_ports": [9000],
+    "ip_translate": {
+      "192.168.1.50": "127.0.0.1"
+    },
+    "block_outbound": true,
+    "allowed_ips": ["127.0.0.1"],
+    "vfs_maps": {
+      "/opt/legacy_med": "/tmp/neutron_vfs/med_telemetry"
+    },
+    "deny_paths": [
+      "/etc/shadow",
+      "/etc/passwd",
+      "/root/.ssh"
+    ],
+    "blocked_execs": [
+      "sh", "bash", "dash", "zsh", "ash",
+      "cmd.exe", "powershell.exe", "wscript.exe",
+      "nc", "ncat", "netcat", "curl", "wget",
+      "cat", "python", "python3", "perl", "ruby"
+    ]
+  },
+  "virtual_patches": [
+    {
+      "cve_id": "CVE-2024-MED-001",
+      "description": "Clamp legacy MedTelemetry frame length <= 128 bytes",
+      "max_length": 128
+    },
+    {
+      "cve_id": "CVE-2024-MED-002",
+      "description": "Block command-injection metacharacters in GET_SCAN/SET_CONFIG",
+      "blocked_regex": "[;|&$`]"
+    }
+  ]
+}

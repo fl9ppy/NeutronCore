@@ -1,0 +1,50 @@
+{
+  "profile_id": "auto_plc_verify",
+  "display_name": "Auto-Profiled Legacy Binary (legacy_plc_server.exe)",
+  "sector": "Auto-Discovered Legacy Asset",
+  "target_os": "Win32",
+  "compliance": [
+    "NIS2 (RO Law 124/2025)"
+  ],
+  "runtime": {
+    "binary_type": "win32",
+    "loopback_ports": [
+      9502
+    ],
+    "ip_translate": {},
+    "block_outbound": true,
+    "allowed_ips": [
+      "127.0.0.1"
+    ],
+    "auto_vfs": true,
+    "vfs_maps": {},
+    "deny_paths": [
+      "/etc/shadow",
+      "/etc/passwd",
+      "/etc/hostname",
+      "/root/.ssh"
+    ],
+    "blocked_execs": [
+      "sh",
+      "bash",
+      "dash",
+      "zsh",
+      "ash",
+      "cmd.exe",
+      "powershell.exe",
+      "wscript.exe",
+      "nc",
+      "ncat",
+      "netcat",
+      "curl",
+      "wget",
+      "cat",
+      "id",
+      "whoami",
+      "python",
+      "python3",
+      "perl",
+      "ruby"
+    ]
+  }
+}

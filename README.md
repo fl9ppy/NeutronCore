@@ -37,8 +37,8 @@ NeutronCore encapsulates unmodified legacy binaries inside a hardened, continuou
 ## Repository Structure
 
 ```text
-├── demo-target/       # Legacy Win32 medical server (.exe) + normal & exploit scripts
-├── runtime-shim/      # Hardened Wine + seccomp Docker runtime & C API/socket shim
+├── demo-target/       # Legacy Win32 medical & industrial servers + demo clients
+├── runtime-shim/      # neutron-run translation engine, profiles, C shim & seccomp
 ├── defense-engine/    # FastAPI TLS 1.3 proxy, virtual CVE patcher & AI anomaly engine
 └── dashboard/         # Enterprise React/Tailwind control plane & live threat feed
 ```
@@ -47,11 +47,12 @@ NeutronCore encapsulates unmodified legacy binaries inside a hardened, continuou
 
 ## Quick Start (Hackathon Demo)
 
-### 1. Start the Legacy Runtime & Defense Engine
+### 1. Build & Start the Legacy Runtime + Defense Engine
 ```bash
-# Terminal 1 - Build & start hardened legacy target + shim
-cd runtime-shim
-docker compose up --build
+# Terminal 1 - Build & launch legacy target inside NeutronCore Translation Engine
+make -C demo-target && make -C runtime-shim
+./runtime-shim/neutron-run --profile med_telemetry demo-target/legacy_med_server.exe
+# (Or Docker: cd runtime-shim && docker compose up --build)
 
 # Terminal 2 - Start Multi-Layer Defense Engine (Proxy :8443 + API :8000)
 cd defense-engine

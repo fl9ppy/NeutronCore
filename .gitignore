@@ -1,0 +1,16 @@
+# Compiled binaries & libraries
+*.o
+*.so
+*.exe
+*.exe.so
+runtime-shim/libneutron_shim.so
+
+# Python / Node / OS / Wine artifacts
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.wine/
+*.log
+*.jsonl
+.DS_Store

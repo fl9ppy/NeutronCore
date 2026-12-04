@@ -1,0 +1,38 @@
+{
+  "profile_id": "industrial_plc",
+  "display_name": "Factory Line #2 - Siemens-Era CNC/Modbus PLC HMI",
+  "sector": "Industrial / OT",
+  "target_os": "Win32 (Windows 7 Embedded)",
+  "compliance": ["NIS2 (RO Law 124/2025)", "IEC 62443"],
+  "runtime": {
+    "binary_type": "win32",
+    "loopback_ports": [9502],
+    "ip_translate": {
+      "10.20.30.40": "127.0.0.1"
+    },
+    "block_outbound": true,
+    "allowed_ips": ["127.0.0.1"],
+    "vfs_maps": {
+      "/opt/legacy_plc": "/tmp/neutron_vfs/industrial_plc"
+    },
+    "deny_paths": [
+      "/etc/shadow",
+      "/etc/passwd",
+      "/etc/hostname",
+      "/root/.ssh"
+    ],
+    "blocked_execs": [
+      "sh", "bash", "dash", "zsh", "ash",
+      "cmd.exe", "powershell.exe",
+      "nc", "ncat", "curl", "wget",
+      "cat", "id", "whoami", "python", "python3"
+    ]
+  },
+  "virtual_patches": [
+    {
+      "cve_id": "CVE-2023-OT-099",
+      "description": "Block unsafe EXEC_DIAG shell command execution on PLC HMI",
+      "blocked_regex": "^EXEC_DIAG:|([;|&$`])"
+    }
+  ]
+}
