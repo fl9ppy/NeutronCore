@@ -1,0 +1,25 @@
+{
+  "rules": [
+    {
+      "cve_id": "CVE-2024-MED-001",
+      "description": "Reject oversized commands that can overflow the legacy parser (over 128 bytes).",
+      "max_length": 128,
+      "blocked_regex": null,
+      "allowed_prefixes": []
+    },
+    {
+      "cve_id": "CVE-2024-MED-002",
+      "description": "Block shell command injection metacharacters.",
+      "max_length": null,
+      "blocked_regex": "(;|\\||&&)",
+      "allowed_prefixes": []
+    },
+    {
+      "cve_id": "CVE-2023-OT-014",
+      "description": "Block unauthorized writes to device configuration.",
+      "max_length": null,
+      "blocked_regex": "(?:SET_CONFIG\\s*:|(?:WRITE|SET|PUT)\\s*(?:[: ]|=)\\s*(?:CONFIG|SYSTEM_CONFIG|DEVICE_CONFIG))",
+      "allowed_prefixes": []
+    }
+  ]
+}

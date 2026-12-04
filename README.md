@@ -72,6 +72,15 @@ npm run dev
 1. Toggle **Master Shield OFF** in the dashboard and run `python3 demo-target/exploit.py` -> exploit succeeds.
 2. Toggle **Master Shield ON** -> normal medical requests (`normal_client.py`) pass over TLS 1.3; `exploit.py` is blocked in real time with **0 downtime** and **0 bytes modified** on the legacy binary.
 
+The defense engine's management API is available at `http://localhost:8000`:
+
+- `GET /api/status` reports layer states and traffic counters.
+- `POST /api/shield/toggle` accepts `{"layer":"all","enabled":false}` to turn inspection off for the exploit comparison, and `{"layer":"all","enabled":true}` to restore it.
+- `POST /api/patches/push` adds or replaces a rule and persists it in `defense-engine/rules.json` without restarting the proxy.
+- `WS /ws/events` streams allowed, blocked, and patch update events to the dashboard.
+
+The TLS proxy expects one newline-delimited command per connection and forwards it to the legacy service on port `9000`. For the local `neutron-run` flow above, defaults work as written. If the legacy service runs in Docker, set `TARGET_HOST` to its reachable service name and connect both containers to the same network; the runtime compose file keeps port `9000` private.
+
 ---
 
 ## License
