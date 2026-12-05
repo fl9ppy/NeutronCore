@@ -1,0 +1,24 @@
+{
+  "plan_id": "legacy_inventory_maintenance_lab",
+  "health_check": {
+    "command": "HEALTH",
+    "contains": "INV_OK"
+  },
+  "probes": [
+    {
+      "id": "maintenance_command_executes",
+      "payload": "MAINT:echo NEUTRON_INVENTORY_RCE",
+      "positive_markers": [
+        "MAINT_OUTPUT",
+        "NEUTRON_INVENTORY_RCE"
+      ],
+      "candidate_rule": {
+        "cve_id": "NEUTRON-INVENTORY-MAINT-001",
+        "description": "Block the unauthenticated inventory maintenance command route after the lab probe confirms command execution.",
+        "blocked_regex": "^MAINT:",
+        "max_length": null,
+        "allowed_prefixes": []
+      }
+    }
+  ]
+}

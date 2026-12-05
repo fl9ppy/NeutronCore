@@ -113,8 +113,13 @@ static void log_learn_event(const char *event, const char *details) {
 
 static const char *basename_of(const char *path) {
     if (!path) return "";
-    const char *slash = strrchr(path, '/');
-    return slash ? slash + 1 : path;
+    const char *unix_slash = strrchr(path, '/');
+    const char *windows_slash = strrchr(path, '\\');
+    const char *separator = unix_slash;
+    if (!separator || (windows_slash && windows_slash > separator)) {
+        separator = windows_slash;
+    }
+    return separator ? separator + 1 : path;
 }
 
 static int csv_contains_str(const char *csv, const char *needle, int case_insensitive) {

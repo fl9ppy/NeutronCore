@@ -1,0 +1,189 @@
+{
+  "profile_id": "med_candidate",
+  "display_name": "Auto-Profiled Legacy Binary (legacy_med_server.exe)",
+  "sector": "Auto-Discovered Legacy Asset",
+  "target_os": "Win32",
+  "profile_status": "candidate_requires_review",
+  "analysis": {
+    "method": "PE metadata and imported APIs plus runtime observations",
+    "binary_sha256": "2215a4002905c3db84750e04f32ccd531938ba22576a6c642522c7772aa8a069",
+    "binary_format": "PE",
+    "architecture": "x86_64",
+    "imports": [
+      {
+        "dll": "KERNEL32.dll",
+        "symbols": [
+          "DeleteCriticalSection",
+          "EnterCriticalSection",
+          "FreeLibrary",
+          "GetLastError",
+          "GetModuleHandleA",
+          "GetProcAddress",
+          "InitializeCriticalSection",
+          "LeaveCriticalSection",
+          "LoadLibraryA",
+          "SetUnhandledExceptionFilter",
+          "Sleep",
+          "TlsGetValue",
+          "VirtualProtect",
+          "VirtualQuery"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-convert-l1-1-0.dll",
+        "symbols": [
+          "atoi"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-environment-l1-1-0.dll",
+        "symbols": [
+          "__p__environ",
+          "getenv"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-heap-l1-1-0.dll",
+        "symbols": [
+          "_set_new_mode",
+          "calloc",
+          "free",
+          "malloc"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-locale-l1-1-0.dll",
+        "symbols": [
+          "_configthreadlocale"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-math-l1-1-0.dll",
+        "symbols": [
+          "__setusermatherr"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-private-l1-1-0.dll",
+        "symbols": [
+          "__C_specific_handler",
+          "memcpy",
+          "strchr",
+          "strstr"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-runtime-l1-1-0.dll",
+        "symbols": [
+          "_set_app_type",
+          "__p___argc",
+          "__p___argv",
+          "_cexit",
+          "_configure_narrow_argv",
+          "_crt_atexit",
+          "_exit",
+          "_initialize_narrow_environment",
+          "_initterm",
+          "_initterm_e",
+          "_set_invalid_parameter_handler",
+          "abort",
+          "exit",
+          "signal"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-stdio-l1-1-0.dll",
+        "symbols": [
+          "__acrt_iob_func",
+          "__p__commode",
+          "__p__fmode",
+          "__stdio_common_vfprintf",
+          "__stdio_common_vsprintf",
+          "_pclose",
+          "fflush",
+          "fread",
+          "fwrite",
+          "setvbuf",
+          "_popen"
+        ]
+      },
+      {
+        "dll": "api-ms-win-crt-string-l1-1-0.dll",
+        "symbols": [
+          "strlen",
+          "strncmp",
+          "strpbrk"
+        ]
+      },
+      {
+        "dll": "WS2_32.dll",
+        "symbols": [
+          "WSACleanup",
+          "WSAStartup",
+          "accept",
+          "bind",
+          "closesocket",
+          "htons",
+          "inet_addr",
+          "listen",
+          "recv",
+          "send",
+          "setsockopt",
+          "socket"
+        ]
+      }
+    ],
+    "observed_bind_ports": [
+      9000
+    ],
+    "observed_outbound_ips": [],
+    "observed_legacy_paths": [],
+    "review_warnings": [
+      "Candidate generated from observed behavior only; unexercised features may be missing.",
+      "This inventory does not prove that the binary is vulnerable or safe.",
+      "Review every allow rule and replay legitimate workflows before enforcement.",
+      "No supported legacy write path was observed for VFS mapping."
+    ]
+  },
+  "runtime": {
+    "binary_type": "win32",
+    "loopback_ports": [
+      9000
+    ],
+    "ip_translate": {},
+    "block_outbound": true,
+    "allowed_ips": [
+      "127.0.0.1"
+    ],
+    "auto_vfs": true,
+    "vfs_maps": {},
+    "deny_paths": [
+      "/etc/shadow",
+      "/etc/passwd",
+      "/etc/hostname",
+      "/root/.ssh"
+    ],
+    "blocked_execs": [
+      "sh",
+      "bash",
+      "dash",
+      "zsh",
+      "ash",
+      "cmd.exe",
+      "powershell.exe",
+      "wscript.exe",
+      "nc",
+      "ncat",
+      "netcat",
+      "curl",
+      "wget",
+      "cat",
+      "id",
+      "whoami",
+      "python",
+      "python3",
+      "perl",
+      "ruby"
+    ]
+  }
+}

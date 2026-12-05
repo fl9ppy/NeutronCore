@@ -1,5 +1,6 @@
 fastapi>=0.110,<1
 uvicorn[standard]>=0.27,<1
 scikit-learn>=1.4,<2
+joblib>=1.4,<2
 numpy>=1.26,<3
 cryptography>=42,<47

@@ -1,0 +1,24 @@
+{
+  "plan_id": "legacy_plc_diagnostic_lab",
+  "health_check": {
+    "command": "STATUS",
+    "contains": "PLC_OK"
+  },
+  "probes": [
+    {
+      "id": "diagnostic_command_executes",
+      "payload": "EXEC_DIAG:echo NEUTRON_LAB_RCE",
+      "positive_markers": [
+        "PLC_DIAG_RCE",
+        "NEUTRON_LAB_RCE"
+      ],
+      "candidate_rule": {
+        "cve_id": "NEUTRON-PLC-DIAG-001",
+        "description": "Block the PLC diagnostic command route after the lab probe confirms command execution.",
+        "blocked_regex": "^EXEC_DIAG:",
+        "max_length": null,
+        "allowed_prefixes": []
+      }
+    }
+  ]
+}

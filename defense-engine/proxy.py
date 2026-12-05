@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import os
 import ssl
@@ -85,6 +86,25 @@ class DefenseProxy:
             "action": action, "payload_preview": payload[:160], "details": details,
         })
 
+    def _record_learning_sample(self, payload: str) -> None:
+        """Append explicitly opted-in, allowed traffic for offline profile training."""
+        sample_path = os.getenv("PROFILE_LEARN_LOG")
+        if not sample_path:
+            return
+        path = Path(sample_path)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        record = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "payload": payload,
+        }
+        flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(path, flags, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             while line := await reader.readline():
@@ -120,6 +140,7 @@ class DefenseProxy:
                     await writer.drain()
                     upstream_writer.close()
                     await upstream_writer.wait_closed()
+                    self._record_learning_sample(payload)
                     await self._event(payload, "ALLOWED", "proxy", "info", None, score,
                                       "Forwarded to legacy service")
                     break

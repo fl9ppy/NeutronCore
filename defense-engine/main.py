@@ -23,8 +23,8 @@ state: dict[str, Any] = {
     "blocked_count": 0, "allowed_count": 0, "ai_flagged_count": 0,
 }
 started_at = time.monotonic()
-patcher = VirtualPatcher()
-detector = AnomalyDetector()
+patcher = VirtualPatcher(os.getenv("VIRTUAL_PATCH_RULES") or None)
+detector = AnomalyDetector(profile_path=os.getenv("ANOMALY_PROFILE") or None)
 subscribers: set[asyncio.Queue[dict]] = set()
 
 
@@ -76,6 +76,7 @@ async def status() -> dict:
     return {
         "tls_upgrade": state["tls_upgrade"], "virtual_patch": state["virtual_patch"],
         "ai_anomaly": state["ai_anomaly"], "sandbox": True,
+        "anomaly_profile": detector.profile_id,
         "active_rules": len(patcher.rules), "allowed_count": state["allowed_count"],
         "blocked_count": state["blocked_count"], "ai_flagged_count": state["ai_flagged_count"],
         "uptime_sec": int(time.monotonic() - started_at),

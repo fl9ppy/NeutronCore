@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import math
+import json
+import os
 import random
 import re
 from collections import Counter
+from pathlib import Path
 
+import joblib
 from sklearn.ensemble import IsolationForest
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -27,7 +31,38 @@ def payload_features(payload: str) -> list[float]:
 
 
 class AnomalyDetector:
-    def __init__(self, threshold: float = 0.62, random_state: int = 42) -> None:
+    def __init__(self, threshold: float = 0.62, random_state: int = 42,
+                 profile_path: str | Path | None = None) -> None:
+        self.allowed_patterns: list[re.Pattern[str]] = []
+        self.profile_id = "synthetic-demo"
+        if profile_path:
+            path = Path(profile_path).resolve()
+            profile = json.loads(path.read_text(encoding="utf-8"))
+            if profile.get("profile_status") != "active":
+                raise ValueError("Anomaly profile is a candidate; explicitly activate it before use")
+            behavior = profile.get("behavior", {})
+            expected_binary_hash = profile.get("binary", {}).get("sha256")
+            configured_binary_hash = os.getenv("ANOMALY_BINARY_SHA256")
+            if not expected_binary_hash or configured_binary_hash != expected_binary_hash:
+                raise ValueError("ANOMALY_BINARY_SHA256 must match the binary bound to this profile")
+            model_path = (path.parent / behavior["model_file"]).resolve()
+            if path.parent not in model_path.parents:
+                raise ValueError("model_file must remain inside the profile directory")
+            import hashlib
+            digest = hashlib.sha256(model_path.read_bytes()).hexdigest()
+            if digest != behavior.get("model_sha256"):
+                raise ValueError("anomaly model artifact hash does not match the profile")
+            bundle = joblib.load(model_path)
+            self.model = bundle["model"]
+            self.threshold = float(behavior["threshold"])
+            self.profile_id = str(profile.get("profile_id", path.stem))
+            self.allowed_patterns = [
+                re.compile(pattern) for pattern in behavior.get("allowed_patterns", [])
+            ]
+            if not self.allowed_patterns:
+                raise ValueError("active anomaly profile has no learned request patterns")
+            return
+
         rng = random.Random(random_state)
         training: list[list[float]] = []
         # 500 varied but valid commands give the model a small, reproducible baseline.
@@ -51,5 +86,8 @@ class AnomalyDetector:
 
     def is_anomalous(self, payload: str, score: float | None = None) -> bool:
         value = self.score(payload) if score is None else score
-        known_shape = payload == "PING" or bool(re.fullmatch(r"GET_SCAN:\d{4}", payload))
-        return value >= self.threshold or not known_shape
+        if self.allowed_patterns:
+            known_shape = any(pattern.fullmatch(payload) for pattern in self.allowed_patterns)
+        else:
+            known_shape = payload == "PING" or bool(re.fullmatch(r"GET_SCAN:\d{4}", payload))
+        return value > self.threshold or not known_shape

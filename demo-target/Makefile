@@ -1,6 +1,6 @@
 # Build actual PE/Win32 executables. winegcc creates a Linux launcher and .exe.so,
 # which is not the Win32 artifact this demo needs.
-TARGETS = legacy_med_server.exe legacy_plc_server.exe
+TARGETS = legacy_med_server.exe legacy_plc_server.exe legacy_inventory_server.exe
 
 MINGW64 := $(shell command -v x86_64-w64-mingw32-gcc 2>/dev/null)
 MINGW32 := $(shell command -v i686-w64-mingw32-gcc 2>/dev/null)

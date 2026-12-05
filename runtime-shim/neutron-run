@@ -5,14 +5,12 @@ Inspired by Valve's Proton — runs unmodified Win32 (.exe) or legacy Linux
 binaries inside a translated, isolated runtime.
 
 Modes:
-  1. Zero-Config Universal Mode:  ./neutron-run <binary>
-     - Auto-loads profiles/<binary_stem>.json if present, OR applies Universal
-       Default Shield (isolates all binds, virtualizes /opt|/srv|/data|/var/log,
-       blocks outbound connects & shells).
-  2. Auto-Profiler Mode:          ./neutron-run --learn <binary>
-     - Observes ports, outbound IPs, and hardcoded legacy paths during normal
-       operation and automatically generates profiles/<binary_stem>.json.
-  3. Explicit Profile Mode:       ./neutron-run --profile <name> <binary>
+  1. Profile Mode:                ./neutron-run [--profile <id>] <binary>
+     - Applies a reviewed device profile or conservative runtime defaults.
+  2. Static Inventory:            ./neutron-run --inspect <binary>
+     - Reports PE metadata and imported APIs; does not determine safety.
+  3. Learning Mode:               ./neutron-run --learn <binary>
+     - Combines static metadata with observed behavior in a review-only candidate.
   4. Unshielded Baseline Mode:    ./neutron-run --unshielded <binary>
 """
 
@@ -25,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from binary_inspect import PEFormatError, inspect_binary
 
 SHIM_DIR = Path(__file__).resolve().parent
 PROFILES_DIR = SHIM_DIR / "profiles"
@@ -93,7 +92,8 @@ def resolve_profile(profile_arg: str | None, bin_path: Path) -> tuple[dict, str]
     return build_universal_profile(bin_path), "universal zero-config default"
 
 
-def generate_profile_from_learn_log(log_path: Path, bin_path: Path, profile_id: str) -> Path:
+def generate_profile_from_learn_log(log_path: Path, bin_path: Path, profile_id: str,
+                                   inventory: dict) -> Path:
     ports: set[int] = set()
     ip_translate: dict[str, str] = {}
     allowed_ips: set[str] = {"127.0.0.1"}
@@ -122,15 +122,36 @@ def generate_profile_from_learn_log(log_path: Path, bin_path: Path, profile_id: 
             elif etype == "LEARN_VFS" and details:
                 vfs_maps[details] = f"/tmp/neutron_vfs/{profile_id}"
 
+    warnings = [
+        "Candidate generated from observed behavior only; unexercised features may be missing.",
+        "This inventory does not prove that the binary is vulnerable or safe.",
+        "Review every allow rule and replay legitimate workflows before enforcement.",
+    ]
+    if not ports:
+        warnings.append("No listening port was observed; no bind-port rule was inferred.")
+    if not vfs_maps:
+        warnings.append("No supported legacy write path was observed for VFS mapping.")
+
     profile_doc = {
         "profile_id": profile_id,
         "display_name": f"Auto-Profiled Legacy Binary ({bin_path.name})",
         "sector": "Auto-Discovered Legacy Asset",
         "target_os": "Win32" if bin_path.suffix.lower() == ".exe" else "Legacy Linux",
-        "compliance": ["NIS2 (RO Law 124/2025)"],
+        "profile_status": "candidate_requires_review",
+        "analysis": {
+            "method": "PE metadata and imported APIs plus runtime observations",
+            "binary_sha256": inventory.get("sha256"),
+            "binary_format": inventory.get("format"),
+            "architecture": inventory.get("architecture"),
+            "imports": inventory.get("imports", []),
+            "observed_bind_ports": sorted(ports),
+            "observed_outbound_ips": sorted(ip for ip in allowed_ips if ip != "127.0.0.1"),
+            "observed_legacy_paths": sorted(vfs_maps),
+            "review_warnings": warnings,
+        },
         "runtime": {
             "binary_type": "win32" if bin_path.suffix.lower() == ".exe" else "linux",
-            "loopback_ports": sorted(ports) if ports else ["*"],
+            "loopback_ports": sorted(ports),
             "ip_translate": ip_translate,
             "block_outbound": True,
             "allowed_ips": sorted(allowed_ips),
@@ -141,14 +162,15 @@ def generate_profile_from_learn_log(log_path: Path, bin_path: Path, profile_id: 
         },
     }
 
-    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = PROFILES_DIR / f"{profile_id}.json"
+    candidate_dir = PROFILES_DIR / "candidates"
+    candidate_dir.mkdir(parents=True, exist_ok=True)
+    out_path = candidate_dir / f"{profile_id}.candidate.json"
     out_path.write_text(json.dumps(profile_doc, indent=2) + "\n", encoding="utf-8")
     return out_path
 
 
 def run_learn_mode(cmd: list[str], bin_path: Path, env: dict[str, str],
-                   profile_id: str, learn_seconds: int) -> int:
+                   profile_id: str, learn_seconds: int, inventory: dict) -> int:
     fd, tmp_log = tempfile.mkstemp(prefix="neutron_learn_", suffix=".jsonl")
     os.close(fd)
     learn_log = Path(tmp_log)
@@ -189,17 +211,17 @@ def run_learn_mode(cmd: list[str], bin_path: Path, env: dict[str, str],
                 pass
             proc.wait()
 
-    out_path = generate_profile_from_learn_log(learn_log, bin_path, profile_id)
+    out_path = generate_profile_from_learn_log(learn_log, bin_path, profile_id, inventory)
     learn_log.unlink(missing_ok=True)
 
     generated = json.loads(out_path.read_text(encoding="utf-8"))
     rt = generated["runtime"]
     print("\n" + "=" * 72)
-    print(f"[neutron-run] GENERATED PROFILE: {out_path}")
+    print(f"[neutron-run] GENERATED CANDIDATE PROFILE: {out_path}")
     print(f"  - Discovered loopback_ports : {rt['loopback_ports']}")
     print(f"  - Discovered vfs_maps       : {rt['vfs_maps']}")
     print(f"  - Discovered allowed_ips    : {rt['allowed_ips']}")
-    print(f"[neutron-run] Next run will apply it automatically: ./runtime-shim/neutron-run {bin_path}")
+    print("[neutron-run] Review and validate this candidate before applying it.")
     print("=" * 72)
     return 0
 
@@ -209,9 +231,12 @@ def main() -> int:
         description="NeutronCore Translation Engine Launcher (Proton for Legacy Security)"
     )
     parser.add_argument("--profile", "-p", help="Explicit profile path or ID (optional: auto-discovers or uses universal shield)")
+    parser.add_argument("--accept-candidate", action="store_true", help="Explicitly allow a review-required candidate profile")
     parser.add_argument("--list-profiles", action="store_true", help="List available Device Shield Profiles")
-    parser.add_argument("--learn", action="store_true", help="Auto-Profiler mode: observe binary and generate a profile JSON")
+    parser.add_argument("--learn", action="store_true", help="Observe runtime behavior and generate a review-only candidate profile")
     parser.add_argument("--learn-seconds", type=int, default=0, help="Optional timeout in seconds for --learn mode")
+    parser.add_argument("--inspect", action="store_true", help="Print static binary metadata and imported APIs, then exit")
+    parser.add_argument("--inspect-output", help="Optional JSON path for --inspect inventory output")
     parser.add_argument("--unshielded", action="store_true", help="Run binary WITHOUT translation/shim (for Shield OFF demo)")
     parser.add_argument("--bind-all", action="store_true", help="Skip loopback rewrite (for isolated Docker internal networks)")
     parser.add_argument("--log-file", default="", help="Optional JSONL telemetry log path for shim events")
@@ -231,6 +256,21 @@ def main() -> int:
     if not bin_path.exists():
         print(f"[neutron-run] Target binary not found: {bin_path}", file=sys.stderr)
         return 1
+
+    try:
+        inventory = inspect_binary(bin_path)
+    except (OSError, PEFormatError) as exc:
+        print(f"[neutron-run] Binary inspection failed: {exc}", file=sys.stderr)
+        return 1
+
+    if ns.inspect:
+        report = json.dumps(inventory, indent=2) + "\n"
+        if ns.inspect_output:
+            Path(ns.inspect_output).write_text(report, encoding="utf-8")
+            print(f"[neutron-run] Inventory written to {Path(ns.inspect_output).resolve()}")
+        else:
+            print(report, end="")
+        return 0
 
     is_win32 = bin_path.suffix.lower() == ".exe" or bin_path.name.endswith(".exe")
     if is_win32:
@@ -254,9 +294,16 @@ def main() -> int:
 
     if ns.learn:
         pid = ns.profile or binary_stem(bin_path)
-        return run_learn_mode(cmd, bin_path, env, pid, ns.learn_seconds)
+        return run_learn_mode(cmd, bin_path, env, pid, ns.learn_seconds, inventory)
 
     profile, source_label = resolve_profile(ns.profile, bin_path)
+    if profile.get("profile_status") == "candidate_requires_review" and not ns.accept_candidate:
+        print("[neutron-run] Refusing to auto-apply a candidate profile. Review it, then pass --accept-candidate explicitly.", file=sys.stderr)
+        return 1
+    profiled_hash = profile.get("analysis", {}).get("binary_sha256")
+    if profiled_hash and profiled_hash != inventory.get("sha256"):
+        print("[neutron-run] Profile was generated for a different binary hash.", file=sys.stderr)
+        return 1
     rt = profile.get("runtime", {})
     profile_id = str(profile.get("profile_id", "universal"))
 
