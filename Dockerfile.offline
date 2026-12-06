@@ -5,7 +5,8 @@ ENV WINEDEBUG=-all \
     PYTHONUNBUFFERED=1
 
 WORKDIR /opt/neutron
-COPY neutron.py analyze.py binary_inspect.py profile_builder.py probe_http.py ai_engine.py ./
+ENV PYTHONPATH=/opt/neutron/src
+COPY src/neutroncore ./src/neutroncore
 COPY container-entrypoint.sh /usr/local/bin/neutron-entrypoint
 RUN chmod 0755 /usr/local/bin/neutron-entrypoint
 ENTRYPOINT ["/usr/local/bin/neutron-entrypoint"]

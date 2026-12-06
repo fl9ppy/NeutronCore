@@ -19,9 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, unquote_plus, urlsplit
 
-from analyze import analyze
-from ai_engine import PROBE_PLAN_VERSION, generate_probe_plan, interpret_probe_results
-from profile_builder import build_profile
+from .ai_engine import PROBE_PLAN_VERSION, generate_probe_plan, interpret_probe_results
+from .analyze import analyze
+from .profile_builder import build_profile
 
 
 LOG = logging.getLogger("neutron")
@@ -341,7 +341,9 @@ def _docker_wrapped_service(command: list[str]) -> int:
         print(f"NeutronCore: executable not found: {binary_path}", file=sys.stderr)
         return 2
 
-    root = Path(__file__).resolve().parent
+    # This module lives in src/neutroncore; Docker build files live at the
+    # project root, two parents above this package directory.
+    root = Path(__file__).resolve().parents[2]
     image = os.getenv("NEUTRON_DOCKER_IMAGE", "neutroncore-prototype:local")
     build = subprocess.run([docker, "build", "-t", image, "-f", str(root / "Dockerfile"), str(root)])
     run_image = image

@@ -43,7 +43,7 @@ The default AI endpoint is a local Ollama-compatible API using model `llama3.1`.
 
 ### Static analysis
 
-`analyze.py` fingerprints the binary and gathers a bounded set of clues:
+`src/neutroncore/analyze.py` fingerprints the binary and gathers a bounded set of clues:
 
 - Binary format, architecture, imports, and PE metadata where available.
 - Selected imported API groups, including network and process/shell APIs.
@@ -55,7 +55,7 @@ These are hints only. Imports do not prove data flow, and strings do not prove a
 
 ### AI probe planning
 
-`ai_engine.py` sends the triage evidence to the local model using Ollama’s chat API. The prompt requests a small JSON plan with controls and probes; the prompt budget is bounded, the number of proposed requests is limited, and plans are cached by binary hash, model, Ollama URL, and plan version.
+`src/neutroncore/ai_engine.py` sends the triage evidence to the local model using Ollama’s chat API. The prompt requests a small JSON plan with controls and probes; the prompt budget is bounded, the number of proposed requests is limited, and plans are cached by binary hash, model, Ollama URL, and plan version.
 
 The harness owns the only interpolated test values:
 
@@ -63,7 +63,7 @@ The harness owns the only interpolated test values:
 - `{{CANARY_RELATIVE}}`: the name of a temporary file containing the run nonce.
 - `{{ECHO_COMMAND}}`: a harmless `echo+<nonce>` command value.
 
-`probe_http.py` permits only loopback targets and the methods GET, HEAD, and OPTIONS. It checks request shape, headers, body limits, and placeholder use; rejects model-authored shell syntax; and restricts traversal probes to the generated canary. When static analysis identifies a file/path query route and traversal tokens, validation requires a GET canary request against that route and parameter with a complete value of one traversal token followed by the canary placeholder. If the AI cannot form that probe after bounded repair attempts, Neutron can complete the plan from the analyzed route and token clues. This completion is generated from each binary’s analysis; it is not a built-in `/view` or `file` rule.
+`src/neutroncore/probe_http.py` permits only loopback targets and the methods GET, HEAD, and OPTIONS. It checks request shape, headers, body limits, and placeholder use; rejects model-authored shell syntax; and restricts traversal probes to the generated canary. When static analysis identifies a file/path query route and traversal tokens, validation requires a GET canary request against that route and parameter with a complete value of one traversal token followed by the canary placeholder. If the AI cannot form that probe after bounded repair attempts, Neutron can complete the plan from the analyzed route and token clues. This completion is generated from each binary’s analysis; it is not a built-in `/view` or `file` rule.
 
 Each probe report records the request, response status/preview, error, proof type, and whether the unique nonce was returned. For canary proof, a plain canary request is insufficient: the request must demonstrate the analyzed traversal form and the response must contain the nonce. For echo proof, the nonce must be present in both the safe command probe and response.
 
@@ -75,7 +75,7 @@ After probing, the local model reviews the results and may propose findings and 
 METHOD + space + decoded path + newline + decoded body
 ```
 
-`profile_builder.py` accepts a candidate only when:
+`src/neutroncore/profile_builder.py` accepts a candidate only when:
 
 - The analysis and probe report have the same executable SHA-256.
 - The rule cites one or more probe requests that returned the run nonce, plus at least one control request.
@@ -88,7 +88,7 @@ Profiles contain the binary hash, probe results, findings, accepted rules, rejec
 
 ### Runtime proxy
 
-The managed proxy is implemented in `neutron.py` using Python’s `ThreadingHTTPServer` and `http.client`. It inspects the request method, percent-decoded request target, and decoded body against the active profile’s case-insensitive regex rules. A match receives HTTP 403 before the request is sent to the backend. Otherwise, the proxy forwards the request and returns the backend response.
+The managed proxy is implemented in `src/neutroncore/neutron.py` using Python’s `ThreadingHTTPServer` and `http.client`. It inspects the request method, percent-decoded request target, and decoded body against the active profile’s case-insensitive regex rules. A match receives HTTP 403 before the request is sent to the backend. Otherwise, the proxy forwards the request and returns the backend response.
 
 Current size/time limits include an 8 KiB request-target cap, a 16 KiB request-body cap, a 5-second backend timeout, and a 4 MiB backend-response cap. Chunked transfer encoding and absolute-form proxy targets are rejected. The default listener is loopback-only at `127.0.0.1:8080`; only common HTTP methods are wired through the handler. This is plaintext HTTP, without TLS termination.
 

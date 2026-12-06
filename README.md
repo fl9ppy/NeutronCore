@@ -145,12 +145,16 @@ These are local generated files and are excluded from Git by default. Review `pr
 
 ```text
 .
-├── neutron.py                 # CLI, managed runtime orchestration, HTTP proxy
-├── analyze.py                 # Static binary triage
-├── binary_inspect.py          # PE/ELF metadata inspection
-├── ai_engine.py               # Local model probe planning and evidence review
-├── probe_http.py              # Bounded loopback probe harness
-├── profile_builder.py         # Evidence checks and profile construction
+├── src/neutroncore/            # Installable Python package
+│   ├── neutron.py              # CLI, managed runtime orchestration, HTTP proxy
+│   ├── analyze.py              # Static binary triage
+│   ├── binary_inspect.py       # PE/ELF metadata inspection
+│   ├── ai_engine.py            # Local model planning and evidence review
+│   ├── probe_http.py           # Bounded loopback probe harness
+│   ├── profile_builder.py      # Evidence checks and profile construction
+│   ├── propose_rules.py        # Optional candidate generation utility
+│   └── activate_rules.py       # Explicit candidate approval utility
+├── neutron                     # Source-checkout command launcher
 ├── container-entrypoint.sh    # Container setup and target launch
 ├── Dockerfile                 # Runtime image (Wine + Python + inspection tools)
 ├── Dockerfile.offline         # Cached-image refresh fallback

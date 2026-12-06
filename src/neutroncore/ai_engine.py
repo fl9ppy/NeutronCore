@@ -149,7 +149,7 @@ def generate_probe_plan(analysis: dict, model: str, base_url: str) -> dict:
     plan = ask_local_model(model, prompt, base_url, 1400)
     # Validate AI output before the runtime is started. If the model violates the
     # harness contract, give it bounded feedback and one concise repair attempt.
-    from probe_http import _validate_plan
+    from .probe_http import _validate_plan
     for attempt in range(3):
         try:
             plan = {"requests": _validate_plan(plan, analysis)}

@@ -5,13 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "neutroncore-prototype"
 version = "0.2.0"
-description = "HTTP protection wrapper for legacy services"
+description = "Evidence-checked HTTP request filtering for legacy services"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.scripts]
-neutron = "neutron:main"
+neutron = "neutroncore.neutron:main"
+neutron-analyze = "neutroncore.analyze:main"
+neutron-binary-inspect = "neutroncore.binary_inspect:main"
+neutron-probe = "neutroncore.probe_http:main"
+neutron-propose-rules = "neutroncore.propose_rules:main"
+neutron-activate-rules = "neutroncore.activate_rules:main"
 
-[tool.setuptools]
-py-modules = ["neutron", "analyze", "binary_inspect", "propose_rules", "profile_builder", "probe_http", "ai_engine"]
+[tool.setuptools.packages.find]
+where = ["src"]
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from binary_inspect import PEFormatError, inspect_binary
+from .binary_inspect import PEFormatError, inspect_binary
 
 MAX_SCAN_BYTES = 64 * 1024 * 1024
 API_GROUPS = {

@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Convenience executable; `pip install -e .` also installs this command globally."""
+"""Run NeutronCore from a source checkout without installing the package."""
 
-from neutron import main
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+
+from neutroncore.neutron import main
 
 raise SystemExit(main())
