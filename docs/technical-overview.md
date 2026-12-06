@@ -92,6 +92,10 @@ The managed proxy is implemented in `src/neutroncore/neutron.py` using Python’
 
 Current size/time limits include an 8 KiB request-target cap, a 16 KiB request-body cap, a 5-second backend timeout, and a 4 MiB backend-response cap. Chunked transfer encoding and absolute-form proxy targets are rejected. The default listener is loopback-only at `127.0.0.1:8080`; only common HTTP methods are wired through the handler. This is plaintext HTTP, without TLS termination.
 
+### Live dashboard and telemetry
+
+`src/neutroncore/telemetry.py` maintains lifecycle state and a bounded ring of the latest 300 events. The proxy emits forwarded, blocked, rejected, and backend-error events, with counters and status codes. Query parameter values are replaced with `[redacted]`; request bodies are not recorded. The dashboard is a read-only, dependency-free page hosted by the host-side Neutron process at `127.0.0.1:8765` and refreshed by the browser once per second. The Docker runtime writes telemetry to `.neutron/live-telemetry.json`, which the local dashboard reads. No dashboard port is exposed by the service container.
+
 ## Artifacts and configuration
 
 For each executable SHA-256, Neutron writes artifacts under `.neutron/<binary-sha256>/` by default:
@@ -111,6 +115,8 @@ Relevant environment overrides include:
 | `NEUTRON_BACKEND_PORT` | `18080` | Backend HTTP listener inside the container. |
 | `NEUTRON_LISTEN_HOST` | `127.0.0.1` | Proxy listener address. |
 | `NEUTRON_LISTEN_PORT` | `8080` | Proxy listener port. |
+| `NEUTRON_DASHBOARD_PORT` | `8765` | Local read-only telemetry dashboard port. |
+| `NEUTRON_DASHBOARD` | `1` | Set to `0` to disable the dashboard. |
 | `NEUTRON_AI_MODEL` | `llama3.1` | Local Ollama model. |
 | `NEUTRON_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama URL as seen by the supervisor. |
 | `NEUTRON_ARTIFACTS` | `.neutron` | Artifact root directory. |

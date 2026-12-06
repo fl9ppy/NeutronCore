@@ -22,6 +22,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 from .ai_engine import PROBE_PLAN_VERSION, generate_probe_plan, interpret_probe_results
 from .analyze import analyze
 from .profile_builder import build_profile
+from .telemetry import DashboardServer, Telemetry
 
 
 LOG = logging.getLogger("neutron")
@@ -37,9 +38,13 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def make_handler(backend_host: str, backend_port: int, rules: list[dict]):
+def make_handler(backend_host: str, backend_port: int, rules: list[dict], telemetry: Telemetry | None = None):
     class ProxyHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+
+        def _record(self, action: str, status: int, rule_id: str = "", detail: str = "") -> None:
+            if telemetry:
+                telemetry.record_request(action, self.command, self.path, status, rule_id, detail)
 
         def log_message(self, fmt: str, *args) -> None:
             LOG.info("%s - %s", self.client_address[0], fmt % args)
@@ -55,13 +60,16 @@ def make_handler(backend_host: str, backend_port: int, rules: list[dict]):
 
         def _proxy(self) -> None:
             if len(self.path) > 8192:
+                self._record("rejected", 414, detail="Request target exceeded the inspection limit")
                 self._respond(414, b"NeutronCore: request target too long to inspect safely\n")
                 return
             parsed = urlsplit(self.path)
             if not self.path.startswith("/") or parsed.scheme or parsed.netloc:
+                self._record("rejected", 400, detail="Rejected non-origin-form request target")
                 self._respond(400, b"NeutronCore: origin-form request target required\n")
                 return
             if self.headers.get("Transfer-Encoding"):
+                self._record("rejected", 400, detail="Rejected unsupported transfer encoding")
                 self._respond(400, b"NeutronCore: chunked requests are not supported in this demo\n")
                 return
             try:
@@ -70,6 +78,7 @@ def make_handler(backend_host: str, backend_port: int, rules: list[dict]):
                     raise ValueError("request body too large")
                 body = self.rfile.read(length) if length else b""
             except (ValueError, OSError):
+                self._record("rejected", 400, detail="Rejected invalid or oversized request body")
                 self._respond(400, b"NeutronCore: invalid request body\n")
                 return
 
@@ -81,6 +90,8 @@ def make_handler(backend_host: str, backend_port: int, rules: list[dict]):
             for rule in rules:
                 if re.search(rule["pattern"], inspect_text, re.IGNORECASE):
                     LOG.warning("BLOCK %s %s rule=%s", self.command, self.path, rule.get("id", "unnamed"))
+                    self._record("blocked", 403, str(rule.get("id", "unnamed")),
+                                 str(rule.get("reason", "Matched an active profile rule")))
                     self._respond(403, ("Blocked by NeutronCore: " + rule.get("reason", "security rule") + "\n").encode())
                     return
 
@@ -99,8 +110,10 @@ def make_handler(backend_host: str, backend_port: int, rules: list[dict]):
                 response = conn.getresponse()
                 payload = response.read(4 * 1024 * 1024 + 1)
                 if len(payload) > 4 * 1024 * 1024:
+                    self._record("errors", 502, detail="Backend response exceeded the inspection limit")
                     self._respond(502, b"NeutronCore: backend response too large\n")
                 else:
+                    self._record("forwarded", response.status, detail="Forwarded to protected service")
                     self.send_response(response.status, response.reason)
                     for key, value in response.getheaders():
                         if key.lower() not in HOP_HEADERS and key.lower() not in {"content-length", "server", "date"}:
@@ -113,6 +126,7 @@ def make_handler(backend_host: str, backend_port: int, rules: list[dict]):
                 LOG.info("ALLOW %s %s", self.command, self.path)
             except (OSError, http.client.HTTPException) as exc:
                 LOG.error("backend error: %s", exc)
+                self._record("errors", 502, detail="Protected service backend error")
                 self._respond(502, b"NeutronCore: legacy service unavailable\n")
             self.close_connection = True
 
@@ -148,7 +162,20 @@ def proxy_main(argv: list[str] | None = None) -> int:
         if actual_hash != expected_hash:
             parser.error("backend executable SHA-256 does not match the active ruleset")
         LOG.info("verified backend executable SHA-256 %s", actual_hash)
-    server = ThreadingHTTPServer((args.listen, args.port), make_handler(args.backend, args.backend_port, rules))
+    telemetry = Telemetry()
+    telemetry.set_proxy(args.listen, args.port)
+    telemetry.set_profile(bool(rules), len(rules), "Loaded external ruleset" if rules else "No active rules")
+    telemetry.set_status("protected", "Standalone proxy is running")
+    dashboard = None
+    dashboard_port = int(os.getenv("NEUTRON_DASHBOARD_PORT", "8765"))
+    if os.getenv("NEUTRON_DASHBOARD", "1") != "0" and dashboard_port > 0:
+        try:
+            dashboard = DashboardServer(telemetry, port=dashboard_port)
+            dashboard.start()
+            print(f"[neutron] dashboard http://127.0.0.1:{dashboard_port}")
+        except OSError as exc:
+            LOG.warning("dashboard unavailable: %s", exc)
+    server = ThreadingHTTPServer((args.listen, args.port), make_handler(args.backend, args.backend_port, rules, telemetry))
     server.daemon_threads = True
     LOG.warning("Protecting %s:%d via http://%s:%d (%d rules)", args.backend, args.backend_port,
                 args.listen, args.port, len(rules))
@@ -158,6 +185,8 @@ def proxy_main(argv: list[str] | None = None) -> int:
         LOG.info("stopping")
     finally:
         server.server_close()
+        if dashboard:
+            dashboard.close()
     return 0
 
 
@@ -186,6 +215,11 @@ def _wrapped_service(command: list[str]) -> int:
         print(f"NeutronCore: executable not found: {binary_path}", file=sys.stderr)
         return 2
 
+    telemetry_file = os.getenv("NEUTRON_TELEMETRY_FILE")
+    telemetry = Telemetry(telemetry_file)
+    telemetry.set_service(binary_path.name)
+    telemetry.set_status("analyzing", "Inspecting executable and collecting static clues")
+
     backend_host = os.getenv("NEUTRON_BACKEND_HOST", "127.0.0.1")
     backend_port = int(os.getenv("NEUTRON_BACKEND_PORT", "18080"))
     listen_host = os.getenv("NEUTRON_LISTEN_HOST", "127.0.0.1")
@@ -193,13 +227,19 @@ def _wrapped_service(command: list[str]) -> int:
     model = os.getenv("NEUTRON_AI_MODEL", "llama3.1")
     ollama_url = os.getenv("NEUTRON_OLLAMA_URL", "http://127.0.0.1:11434")
     if backend_host not in {"127.0.0.1", "localhost", "::1"}:
+        telemetry.set_status("failed", "Managed analysis requires a loopback backend")
         print("NeutronCore: managed analysis only probes a loopback backend", file=sys.stderr)
         return 2
     try:
         report = analyze(binary_path)
     except (OSError, ValueError) as exc:
+        telemetry.set_status("failed", f"Binary analysis failed: {exc}")
         print(f"NeutronCore: analysis failed: {exc}", file=sys.stderr)
         return 2
+
+    telemetry.set_service(binary_path.name, report["binary"]["sha256"], report["static_triage"]["summary"])
+    telemetry.set_proxy("127.0.0.1", listen_port)
+    telemetry.set_status("planning", "Generating or loading a bounded AI probe plan")
 
     artifact_dir = Path(os.getenv("NEUTRON_ARTIFACTS", ".neutron")) / report["binary"]["sha256"]
     artifact_dir.mkdir(parents=True, exist_ok=True)
@@ -221,6 +261,7 @@ def _wrapped_service(command: list[str]) -> int:
         try:
             plan = generate_probe_plan(report, model, ollama_url)
         except (OSError, RuntimeError, ValueError) as exc:
+            telemetry.set_status("failed", f"AI planning failed: {exc}")
             print(f"NeutronCore: AI planning unavailable; refusing to run without an analysis plan: {exc}", file=sys.stderr)
             return 2
         plan_cache_path.write_text(json.dumps({"binary_sha256": report["binary"]["sha256"],
@@ -228,12 +269,16 @@ def _wrapped_service(command: list[str]) -> int:
                                                "plan": plan}, indent=2) + "\n", encoding="utf-8")
     plan_path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
     if not isinstance(plan.get("requests"), list) or not plan["requests"]:
+        telemetry.set_status("failed", "AI produced no validated probe plan")
         print("NeutronCore: AI produced no bounded HTTP probes; refusing to claim the service is protected", file=sys.stderr)
         return 2
+    telemetry.set_probe_results(len(plan["requests"]), 0)
+    telemetry.set_status("starting", f"Starting service; {len(plan['requests'])} bounded probes are ready")
     print(f"[neutron] AI planned {len(plan['requests'])} bounded HTTP request(s)")
 
     try:
         with socket.create_connection((backend_host, backend_port), timeout=0.2):
+            telemetry.set_status("failed", f"Backend port {backend_host}:{backend_port} is already occupied")
             print(f"NeutronCore: backend port {backend_host}:{backend_port} is already occupied", file=sys.stderr)
             return 2
     except OSError:
@@ -249,8 +294,10 @@ def _wrapped_service(command: list[str]) -> int:
                       "HOME=/tmp/neutron-service-home", "TMPDIR=/tmp/neutron-service-tmp",
                       "WINEPREFIX=/tmp/neutron-service-home/.wine", *launch_command]
     try:
+        telemetry.set_status("starting", "Launching legacy service in the isolated runtime")
         process = subprocess.Popen(launch_command, cwd=binary_path.parent)
     except OSError as exc:
+        telemetry.set_status("failed", f"Could not start service: {exc}")
         print(f"NeutronCore: could not start service command: {exc}", file=sys.stderr)
         return 2
 
@@ -261,6 +308,7 @@ def _wrapped_service(command: list[str]) -> int:
                 f"service did not listen on {backend_host}:{backend_port}; set NEUTRON_BACKEND_PORT to its HTTP port"
             )
 
+        telemetry.set_status("probing", "Running bounded probes against the isolated loopback service")
         probe_path = artifact_dir / "probe-report.json"
         probe_command = [sys.executable, str(Path(__file__).parent / "probe_http.py"),
                          "--target", f"http://{backend_host}:{backend_port}",
@@ -274,6 +322,9 @@ def _wrapped_service(command: list[str]) -> int:
         if probe_result.returncode:
             raise RuntimeError("isolated loopback probe failed: " + probe_result.stderr[-500:])
         probe_report = json.loads(probe_path.read_text(encoding="utf-8"))
+        probe_results = probe_report.get("results", [])
+        telemetry.set_probe_results(len(probe_results), sum(bool(item.get("nonce_returned")) for item in probe_results))
+        telemetry.set_status("reviewing", "Reviewing probe evidence and validating a blocking profile")
         try:
             ai_review = interpret_probe_results(report, probe_report, model, ollama_url)
         except (OSError, RuntimeError, ValueError) as exc:
@@ -291,12 +342,15 @@ def _wrapped_service(command: list[str]) -> int:
             owner_gid = int(os.getenv("NEUTRON_HOST_GID", "1000"))
             os.chown(artifact_dir, owner_uid, owner_gid)
         if not rules:
+            telemetry.set_profile(False, 0, "No candidate passed evidence validation")
             reasons = "; ".join(item["reason"] for item in profile["rejected_ai_proposals"][:3])
             raise RuntimeError("AI analysis did not produce a validated blocking rule; refusing to expose the service" +
                                (f" ({reasons})" if reasons else ""))
+        telemetry.set_profile(True, len(rules), profile.get("analysis_summary", "Evidence-validated profile"))
         print(f"[neutron] saved AI-evidence profile {profile_path} with {len(rules)} rule(s)")
 
-        server = ThreadingHTTPServer((listen_host, listen_port), make_handler(backend_host, backend_port, rules))
+        telemetry.set_status("protected", "Evidence-validated profile active; proxy is serving requests")
+        server = ThreadingHTTPServer((listen_host, listen_port), make_handler(backend_host, backend_port, rules, telemetry))
         server.daemon_threads = True
         server.timeout = 0.5
         print(f"[neutron] protected endpoint http://{listen_host}:{listen_port}")
@@ -305,9 +359,11 @@ def _wrapped_service(command: list[str]) -> int:
         print(f"[neutron] service exited with status {process.returncode}")
         return process.returncode or 0
     except KeyboardInterrupt:
+        telemetry.set_status("stopping", "Stopping protected service")
         print("\n[neutron] stopping protected service")
         return 0
     except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as exc:
+        telemetry.set_status("failed", str(exc))
         print(f"NeutronCore: {exc}", file=sys.stderr)
         return 2
     finally:
@@ -368,6 +424,19 @@ def _docker_wrapped_service(command: list[str]) -> int:
     backend_port = os.getenv("NEUTRON_BACKEND_PORT", "18080")
     listen_port = os.getenv("NEUTRON_LISTEN_PORT", "8080")
     listen_host = os.getenv("NEUTRON_LISTEN_HOST", "127.0.0.1")
+    telemetry = Telemetry(artifact_dir / "live-telemetry.json", reset=True)
+    telemetry.set_service(binary_path.name)
+    telemetry.set_proxy("127.0.0.1", int(listen_port))
+    telemetry.set_status("starting", "Starting the protected runtime")
+    dashboard = None
+    dashboard_port = int(os.getenv("NEUTRON_DASHBOARD_PORT", "8765"))
+    if os.getenv("NEUTRON_DASHBOARD", "1") != "0" and dashboard_port > 0:
+        try:
+            dashboard = DashboardServer(telemetry, port=dashboard_port)
+            dashboard.start()
+            print(f"[neutron] live dashboard http://127.0.0.1:{dashboard_port}")
+        except OSError as exc:
+            print(f"[neutron] dashboard unavailable: {exc}; continuing with proxy protection", file=sys.stderr)
     publish = f"127.0.0.1:{listen_port}:{listen_port}" if listen_host in {"127.0.0.1", "localhost", "::1"} else f"{listen_port}:{listen_port}"
 
     if exe_index == 1:
@@ -390,14 +459,22 @@ def _docker_wrapped_service(command: list[str]) -> int:
            "--env", "NEUTRON_BACKEND_HOST=127.0.0.1",
            "--env", f"NEUTRON_LISTEN_PORT={listen_port}",
            "--env", "NEUTRON_LISTEN_HOST=0.0.0.0",
+           "--env", "NEUTRON_TELEMETRY_FILE=/profiles/live-telemetry.json",
            "--env", f"NEUTRON_AI_MODEL={os.getenv('NEUTRON_AI_MODEL', 'llama3.1')}",
            "--env", f"NEUTRON_OLLAMA_URL={os.getenv('NEUTRON_OLLAMA_URL', 'http://host.docker.internal:11434')}"]
     run.extend([run_image, *container_command])
     print("[neutron] protected runtime is isolated in a Docker container; only the proxy port is published")
     try:
-        return subprocess.run(run).returncode
+        result = subprocess.run(run).returncode
+        telemetry.set_status("stopped" if result == 0 else "failed",
+                             "Protected service stopped" if result == 0 else f"Protected runtime exited with status {result}")
+        return result
     except KeyboardInterrupt:
+        telemetry.set_status("stopped", "Protected service stopped by operator")
         return 0
+    finally:
+        if dashboard:
+            dashboard.close()
 
 
 def main(argv: list[str] | None = None) -> int:

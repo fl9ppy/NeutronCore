@@ -15,6 +15,8 @@ Think of NeutronCore as a security checkpoint placed in front of an older web se
 5. **NeutronCore checks a proposed rule.** The AI suggests which requests to block. NeutronCore checks that the rule matches the proven test, does not match the ordinary control requests, and still works with safe variations such as a different filename. If it cannot validate a rule, it does not open the protected service.
 6. **The proxy handles requests.** The demo listens at `http://127.0.0.1:8080`. It blocks requests matched by the active profile and forwards other requests to the service inside the container.
 
+The live dashboard at `http://127.0.0.1:8765` shows analysis progress, profile status, and recent request decisions. It is read-only and masks query values.
+
 ## What the audience sees
 
 The demo has three deliberately vulnerable services:

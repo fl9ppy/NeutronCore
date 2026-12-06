@@ -98,6 +98,8 @@ neutron ./demo/vulnerable_lfi_linux
 
 Neutron builds or refreshes its Docker image, analyzes the binary, runs its bounded probe workflow, and starts the proxy only if a blocking profile validates. By default, the proxy is at `http://127.0.0.1:8080`. Keep the terminal running while you test; press `Ctrl+C` to stop the wrapped service.
 
+Neutron also starts a read-only live dashboard at `http://127.0.0.1:8765`. It shows lifecycle progress, the active profile, probe evidence counts, and recent forwarded, blocked, rejected, and failed requests. It refreshes once per second. Query parameter values and request bodies are not recorded. Set `NEUTRON_DASHBOARD_PORT` to change the port, or `NEUTRON_DASHBOARD=0` to disable the dashboard.
+
 For an LFI demo, use another terminal:
 
 ```bash
@@ -124,6 +126,8 @@ The attack script uses a harmless `echo` marker and reports whether it was block
 | `NEUTRON_BACKEND_PORT` | `18080` | HTTP port used by the wrapped service |
 | `NEUTRON_LISTEN_HOST` | `127.0.0.1` on host | Proxy bind address; the container binds internally to all interfaces |
 | `NEUTRON_LISTEN_PORT` | `8080` | Published proxy port |
+| `NEUTRON_DASHBOARD_PORT` | `8765` | Local read-only telemetry dashboard port |
+| `NEUTRON_DASHBOARD` | `1` | Set to `0` to disable the dashboard |
 | `NEUTRON_ARTIFACTS` | `.neutron` | Local directory for generated analysis and profile artifacts |
 | `NEUTRON_DOCKER_IMAGE` | `neutroncore-prototype:local` | Docker image name |
 
@@ -152,6 +156,7 @@ These are local generated files and are excluded from Git by default. Review `pr
 │   ├── ai_engine.py            # Local model planning and evidence review
 │   ├── probe_http.py           # Bounded loopback probe harness
 │   ├── profile_builder.py      # Evidence checks and profile construction
+│   ├── telemetry.py            # Redacted event tracking and read-only dashboard
 │   ├── propose_rules.py        # Optional candidate generation utility
 │   └── activate_rules.py       # Explicit candidate approval utility
 ├── neutron                     # Source-checkout command launcher

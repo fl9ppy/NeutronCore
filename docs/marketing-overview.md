@@ -54,6 +54,8 @@ Use the Windows command-injection service for the shortest story:
 4. Show the result: the health check works, while the proof request receives HTTP 403.
 5. Point to the generated profile and probe report under `.neutron/<binary-sha256>/` to show that the rule came from observed evidence.
 
+The optional live dashboard at `http://127.0.0.1:8765` can show the profile state and live allow/block decisions during the demo. Query values and request bodies are not shown.
+
 For an LFI demo, use `curl --path-as-is -i 'http://127.0.0.1:8080/view?file=../private.txt'`; the expected protected response is HTTP 403.
 
 ## Positioning and pitch-safe language
