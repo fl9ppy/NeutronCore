@@ -1,0 +1,41 @@
+# Python bytecode and local environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Build and packaging output
+build/
+dist/
+*.whl
+pip-wheel-metadata/
+
+# Neutron-generated analysis, probe plans, and profiles
+.neutron/
+**/.neutron/
+.cache/
+*.candidate.json
+analysis.json
+probe-report.json
+profile.json
+rules.json
+
+# Compiled demo executables (build from demo/*.c with make -C demo)
+demo/*.exe
+demo/vulnerable_lfi_linux
+
+# Local secrets and environment configuration
+.env
+.env.*
+!.env.example
+
+# Editor and operating-system files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

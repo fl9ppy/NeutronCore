@@ -1,0 +1,1 @@
+NEUTRON_LFI_DEMO_SECRET: harmless lab-only marker

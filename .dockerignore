@@ -1,0 +1,17 @@
+# Only runtime sources copied by Dockerfile are needed in the build context.
+.git
+.github
+.neutron
+**/.neutron
+.cache
+__pycache__
+**/__pycache__
+*.py[cod]
+*.exe
+*.egg-info
+build
+dist
+demo
+docs
+README.md
+LICENSE
